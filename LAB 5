@@ -1,0 +1,303 @@
+using System;
+using System.IO;
+using System.Text.RegularExpressions;
+
+namespace SBDevLab05_Menu
+{
+    /// <summary>
+    /// Classe principal do sistema de importação e validação de clientes do Banco SENAI.
+    /// </summary>
+    class Program
+    {
+        // Definição de caminhos de arquivos utilizando Path.Combine para garantir compatibilidade de SO (Windows/Linux/macOS)
+        static string caminhoPasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "Importacao");
+        static string arquivoPath = Path.Combine(caminhoPasta, "clientesbancosenai.csv");
+
+        // Regras de Negócio: Lista de agências homologadas pelo banco
+        static string[] agenciasValidas = { "1001", "2002", "3003" };
+
+        // Estrutura de dados em memória: Matriz limitando o buffer a 100 registros e 7 colunas
+        static string[,] matrizClientes = new string[100, 7];
+        static int totalClientesCarregados = 0;
+
+        /// <summary>
+        /// Ponto de entrada da aplicação. Gerencia o ciclo de vida do menu principal.
+        /// </summary>
+        static void Main(string[] args)
+        {
+            int opcao = 0;
+            do
+            {
+                Console.Clear();
+                Console.WriteLine("=========================================================");
+                Console.WriteLine(" BANCO SENAI - MENU PRINCIPAL ");
+                Console.WriteLine("=========================================================");
+                Console.WriteLine("1 - Ler e Verificar Estrutura do Arquivo CSV");
+                Console.WriteLine("2 - Validar Regras (CPF, Nome, Agência) e Carregar em Memória");
+                Console.WriteLine("3 - Consultar Dados por CPF");
+                Console.WriteLine("4 - Sair");
+                Console.WriteLine("=========================================================");
+                Console.Write("Escolha uma opção: ");
+
+                // Validação de input defensiva para evitar crashes por digitação de caracteres não numéricos
+                if (!int.TryParse(Console.ReadLine(), out opcao))
+                {
+                    opcao = 0; // Reseta para cair no default do switch
+                }
+
+                switch (opcao)
+                {
+                    case 1: 
+                        VerificarEstrutura();
+                        break;
+                    case 2: 
+                        CarregarDados();
+                        break;
+                    case 3: 
+                        ConsultarPorCpf();
+                        break;
+                    case 4: 
+                        Console.WriteLine("\nSaindo do sistema... Até logo!");
+                        break;
+                    default:
+                        Console.WriteLine("\nOpção Inválida! Pressione qualquer tecla para tentar novamente.");
+                        Console.ReadKey();
+                        break;
+                }
+            } while (opcao != 4);
+        }
+
+        /// <summary>
+        /// Executa a validação estrutural do arquivo (Sintaxe, existência e quantidade de colunas).
+        /// </summary>
+        static void VerificarEstrutura()
+        {
+            Console.Clear();
+            Console.WriteLine("--- OPÇÃO 1: VERIFICAÇÃO ESTRUTURAL DO ARQUIVO ---\n");
+
+            // Guard Clause: Interrompe a execução caso o arquivo físico esteja ausente
+            if (!File.Exists(arquivoPath))
+            {
+                Console.WriteLine($"[ERRO] Arquivo não encontrado em: {arquivoPath}");
+                Console.WriteLine("Crie a pasta 'Importacao' no Desktop com o arquivo 'clientesbancosenai.csv'.");
+                Console.ReadKey();
+                return;
+            }
+
+            string[] linhas = File.ReadAllLines(arquivoPath);
+            int numeroLinha = 0;
+            bool possuiErros = false;
+
+            foreach (string linha in linhas)
+            {
+                numeroLinha++;
+
+                // Ignora a linha do cabeçalho do CSV
+                if (numeroLinha == 1)
+                {
+                    continue;
+                }
+
+                // Ignora linhas em branco para evitar falso-positivo de erro estrutural
+                if (string.IsNullOrWhiteSpace(linha))
+                {
+                    Console.WriteLine($"[FALHA] Linha {numeroLinha} está vazia ou contém apenas espaços.");
+                    continue;
+                }
+
+                // O delimitador padrão do arquivo é o ponto e vírgula
+                string[] campos = linha.Split(';');
+
+                // Validação do layout do CSV: O arquivo deve conter exatamente 5 colunas
+                if (campos.Length != 5)
+                {
+                    Console.WriteLine($"[FALHA] Linha {numeroLinha} possui {campos.Length} campos. O correto são 5.");
+                    possuiErros = true;
+                }
+            }
+
+            // Feedback ao operador do sistema
+            if (possuiErros)
+            {
+                Console.WriteLine("\n[ALERTA] O arquivo possui falhas estruturais. Corrija-o antes de validar.");
+            }
+            else
+            {
+                Console.WriteLine($"[OK] Arquivo verificado com sucesso! Total de linhas de dados íntegras: {linhas.Length - 1}");
+            }
+
+            Console.WriteLine("\nPressione qualquer tecla para voltar ao menu.");
+            Console.ReadKey();
+        }
+
+        /// <summary>
+        /// Processa o arquivo aplicando as regras de negócio e persistindo os dados válidos na matriz (Memória RAM).
+        /// </summary>
+        static void CarregarDados()
+        {
+            Console.Clear();
+            Console.WriteLine("--- OPÇÃO 2: VALIDAÇÃO DE REGRAS E CARREGAMENTO ---\n");
+
+            if (!File.Exists(arquivoPath))
+            {
+                Console.WriteLine("[ERRO] Arquivo não existe. Execute a Opção 1 primeiro.");
+                Console.ReadKey();
+                return;
+            }
+
+            string[] linhas = File.ReadAllLines(arquivoPath);
+            totalClientesCarregados = 0; // Reseta o ponteiro do buffer de memória para reimportação
+            int numeroLinha = 0;
+
+            foreach (string linha in linhas)
+            {
+                numeroLinha++;
+
+                // Ignora cabeçalho e sanitiza linhas inválidas detectadas na Opção 1
+                if (numeroLinha == 1) continue;
+                if (string.IsNullOrWhiteSpace(linha)) continue;
+
+                string[] campos = linha.Split(';');
+                if (campos.Length != 5) continue;
+
+                // Sanitização de dados: Remoção de espaços sobressalentes (Trim) e normalização de texto
+                string cpf = campos[0].Trim();
+                string nome = campos[1].Trim();
+                string sexo = campos[2].Trim().ToUpper();
+                string agencia = campos[3].Trim();
+                string email = campos[4].Trim();    
+
+                // --- REGRAS DE NEGÓCIO ---
+
+                // 1. Validação de tamanho do CPF
+                if (cpf.Length != 11)
+                {
+                    Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: CPF deve ter 11 dígitos.");
+                    Console.ReadKey();
+                    return; 
+                }
+
+                // 2. Validação de tipo de caractere do CPF (Apenas dígitos numéricos)
+                foreach (char c in cpf)
+                {
+                    if (!char.IsDigit(c))
+                    {
+                        Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: CPF contém caracteres inválidos.");
+                        Console.ReadKey();
+                        return;
+                    }
+                }
+                
+                // 3. Validação do Domínio de Gênero (ISO/IEC 5218 simplificado)
+                if (sexo != "M" && sexo != "F")
+                {
+                    Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: O genero do cliente não pode ser diferente de M ou F.");
+                    Console.ReadKey();
+                    return;
+                }
+
+                // 4. Validação de Obrigatoriedade do Nome
+                if (string.IsNullOrWhiteSpace(nome))
+                {
+                    Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: O nome do cliente não pode estar em branco.");
+                    Console.ReadKey();
+                    return;
+                }
+
+                // 5. Validação de Obrigatoriedade e formato básico do E-mail
+                if (string.IsNullOrWhiteSpace(email))
+                {
+                    Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: O email do cliente não pode estar em branco.");
+                    Console.ReadKey();
+                    return;
+                }
+                else if (!email.Contains("@"))
+                {
+                    Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: O email '{email}' é inválido (deve conter '@').");
+                    Console.ReadKey();
+                    return;
+                }
+
+                // 6. Validação de Agências Autorizadas (White-list check)
+                bool agenciaValida = false;
+                foreach (string ag in agenciasValidas)
+                {
+                    if (agencia == ag)
+                    {
+                        agenciaValida = true;
+                        break;
+                    }
+                }
+                if (!agenciaValida)
+                {
+                    Console.WriteLine($"[ERRO DE NEGÓCIO] Linha {numeroLinha}: Agência '{agencia}' não autorizada.");
+                    Console.ReadKey();
+                    return;
+                }
+
+                // --- PERSISTÊNCIA EM MEMÓRIA ---
+                // Transfere os dados validados do vetor temporário para a matriz indexada
+                for (int coluna = 0; coluna < 5; column++)
+                {
+                    matrizClientes[totalClientesCarregados, coluna] = campos[coluna].Trim();
+                }
+                totalClientesCarregados++; // Incrementa o índice de controle da matriz
+            }
+
+            Console.WriteLine($"[SUCESSO] Todos os dados foram validados!");
+            Console.WriteLine($"Total de {totalClientesCarregados} clientes carregados na Matriz de memória.");
+            Console.WriteLine("\nPressione qualquer tecla para voltar ao menu.");
+            Console.ReadKey();
+        }
+
+        /// <summary>
+        /// Realiza uma busca linear (O(n)) na matriz de memória utilizando o CPF como chave primária.
+        /// </summary>
+        static void ConsultarPorCpf()
+        {
+            Console.Clear();
+            Console.WriteLine("--- OPÇÃO 3: CONSULTAR DADOS PELO CPF ---\n");
+
+            // Estado de controle: impede buscas se a memória estiver vazia
+            if (totalClientesCarregados == 0)
+            {
+                Console.WriteLine("[AVISO] Não há dados carregados na memória. Execute a Opção 2 primeiro.");
+                Console.WriteLine("\nPressione qualquer tecla para voltar ao menu.");
+                Console.ReadKey();
+                return;
+            }
+
+            Console.Write("Digite o CPF do cliente que deseja buscar (apenas números): ");
+            string cpfBusca = Console.ReadLine().Trim();
+
+            bool encontrado = false;
+
+            // Varredura na primeira coluna (índice 0) que armazena os CPFs
+            for (int i = 0; i < totalClientesCarregados; i++)
+            {
+                if (matrizClientes[i, 0] == cpfBusca)
+                {
+                    encontrado = true;
+                    Console.WriteLine("\n=========================================================");
+                    Console.WriteLine(" CLIENTE LOCALIZADO ");
+                    Console.WriteLine("=========================================================");
+                    Console.WriteLine($"CPF: {matrizClientes[i, 0]}");
+                    Console.WriteLine($"Nome: {matrizClientes[i, 1]}");
+                    Console.WriteLine($"Sexo: {matrizClientes[i, 2].ToUpper()}");
+                    Console.WriteLine($"Agência: {matrizClientes[i, 3]}");
+                    Console.WriteLine($"E-mail: {matrizClientes[i, 4]}");
+                    Console.WriteLine("=========================================================");
+                    break; // Early break: interrompe a busca assim que localiza o primeiro registro
+                }
+            }
+
+            if (!encontrado)
+            {
+                Console.WriteLine("\n[AVISO] Nenhum cliente cadastrado com o CPF informado.");
+            }
+
+            Console.WriteLine("\nPressione qualquer tecla para voltar ao menu.");
+            Console.ReadKey();
+        }
+    }
+}
